@@ -133,3 +133,43 @@ test('a pre-import backup is importable', () => {
   const inv = svc.inventory(result.backup);
   assert.deepEqual(inv.bundle.diff.agents.added, []);
 });
+
+test('mcp servers in the v2 nested layout export one per server and merge per server', async () => {
+  seed();
+  fs.writeFileSync(
+    P.opencode,
+    JSON.stringify({
+      mcp: { servers: { alpha: { type: 'local', command: ['a'] }, beta: { type: 'remote', url: 'https://b' } } },
+      model: 'x/y',
+    }),
+  );
+  const dir = path.join(svc.ROOT, 'b8');
+  const { manifest } = svc.exportZip(`${dir}.zip`, { include: { mcp: true } });
+  assert.deepEqual(manifest.groups.mcp.names.sort(), ['alpha', 'beta']);
+
+  fs.writeFileSync(
+    P.opencode,
+    JSON.stringify({ mcp: { servers: { alpha: { type: 'local', command: ['mine'] } } }, model: 'x/y' }),
+  );
+  const inv = svc.inventory(`${dir}.zip`);
+  assert.deepEqual(inv.bundle.diff.mcp.added, ['beta']);
+  assert.deepEqual(inv.bundle.diff.mcp.conflict, ['alpha']);
+
+  svc.importConfig(`${dir}.zip`, { mcp: 'add' });
+  let doc = JSON.parse(fs.readFileSync(P.opencode, 'utf8'));
+  assert.deepEqual(doc.mcp.servers.alpha.command, ['mine']);
+  assert.equal(doc.mcp.servers.beta.url, 'https://b');
+  assert.equal(doc.mcp.servers.servers, undefined);
+
+  svc.importConfig(`${dir}.zip`, { mcp: 'overwrite' });
+  doc = JSON.parse(fs.readFileSync(P.opencode, 'utf8'));
+  assert.deepEqual(doc.mcp.servers.alpha.command, ['a']);
+
+  const gone = JSON.parse(fs.readFileSync(P.opencode, 'utf8'));
+  gone.mcp.servers.gamma = { type: 'local', command: ['g'] };
+  fs.writeFileSync(P.opencode, JSON.stringify(gone));
+  svc.importConfig(`${dir}.zip`, { mcp: 'replace' });
+  doc = JSON.parse(fs.readFileSync(P.opencode, 'utf8'));
+  assert.deepEqual(Object.keys(doc.mcp.servers).sort(), ['alpha', 'beta']);
+  assert.equal(doc.model, 'x/y');
+});

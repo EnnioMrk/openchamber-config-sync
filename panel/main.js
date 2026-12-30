@@ -2366,6 +2366,7 @@
     exportGroups: new Set(EXPORT_GROUPS.map(([id]) => id)),
     includeSecrets: false,
     busy: false,
+    armed: false,
     message: "",
     error: ""
   };
@@ -2445,7 +2446,8 @@
       <h2>What to bring over</h2>
       ${bundle.groups ? inv.groups.map((g) => bundle.groups[g.id] ? groupCard(g) : "").join("") : ""}
       <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/openchamber-config-pre-import-…</span> before anything changes.</div>
-      <div class="actions"><button class="primary" data-action="apply" ${state.busy ? "disabled" : ""}>Apply import</button></div>
+      <div class="actions"><button class="${state.armed ? "primary" : ""}" data-action="apply" ${state.busy ? "disabled" : ""}>${state.armed ? "Confirm import" : "Apply import"}</button>
+        ${state.armed ? `<button data-action="cancel" ${state.busy ? "disabled" : ""}>Cancel</button><span class="note">Click again to write these groups.</span>` : ""}</div>
     </section>` : ""}
 
     ${state.error ? `<p class="err result">${esc(state.error)}</p>` : ""}
@@ -2519,6 +2521,11 @@
       render();
       return;
     }
+    if (action === "cancel") {
+      state.armed = false;
+      render();
+      return;
+    }
     if (action === "apply") {
       const picked = Object.entries(state.decisions).filter(([, mode]) => mode && mode !== "skip");
       if (!picked.length) {
@@ -2526,8 +2533,13 @@
         render();
         return;
       }
-      if (!window.confirm(`Apply ${picked.length} group(s) from ${state.bundle.path}?`))
+      if (!state.armed) {
+        state.armed = true;
+        state.message = `Ready to apply ${picked.length} group(s) from ${state.bundle.path}. Click Confirm import.`;
+        render();
         return;
+      }
+      state.armed = false;
       state.busy = true;
       render();
       try {

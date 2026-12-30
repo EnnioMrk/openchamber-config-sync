@@ -329,6 +329,18 @@ function withBundle(bundlePath, fn) {
   return fn(abs, false);
 }
 
+
+// OpenCode config layouts: `mcp: { name: {...} }` (v1) or `mcp: { servers: { name: {...} } }` (v2).
+function mcpMap(doc) {
+  const mcp = isPlainObject(doc?.mcp) ? doc.mcp : {};
+  if (isPlainObject(mcp.servers) && Object.keys(mcp).every((k) => k === 'servers' || k === 'servers_meta')) return mcp.servers;
+  return mcp;
+}
+
+function mcpNested(doc) {
+  return isPlainObject(doc?.mcp) && isPlainObject(doc.mcp.servers);
+}
+
 // ---------- bundle layout ----------
 
 function bundleFile(target, rel) {
@@ -366,7 +378,7 @@ export function exportConfig(target, options = {}) {
     let doc = readJson(PATHS.opencode) || {};
     if (!withSecrets) doc = stripCredentials(doc, 'opencode.json', manifest.stripped);
     writeJson(bundleFile(target, 'opencode/opencode.json'), doc);
-    if (include.mcp) manifest.groups.mcp = { names: Object.keys(doc.mcp || {}) };
+    if (include.mcp) manifest.groups.mcp = { names: Object.keys(mcpMap(doc)) };
     if (include.opencode) manifest.groups.opencode = { keys: Object.keys(omit(doc, ['mcp'])) };
   }
 
@@ -399,7 +411,7 @@ function localState() {
   const opencode = readJson(PATHS.opencode) || {};
   return {
     settings: { ...omit(settings, ['projects']), ...preferences },
-    mcp: opencode.mcp || {},
+    mcp: mcpMap(opencode),
     opencode: omit(opencode, ['mcp']),
     skills: list(PATHS.skills).filter((e) => e.isDirectory()).map((e) => e.name),
     agents: walkFiles(PATHS.agents),
@@ -419,7 +431,7 @@ function bundleState(dir) {
   return {
     manifest,
     settings: Object.assign({}, ...settingsFiles),
-    mcp: opencodeDoc.mcp || {},
+    mcp: mcpMap(opencodeDoc),
     opencode: omit(opencodeDoc, ['mcp']),
     skills: manifest.groups.skills?.names || [],
     agents: manifest.groups.agents?.names || [],
@@ -547,15 +559,20 @@ function applyJsonGroup(dir, mode, counts, id) {
 
   let next;
   if (key) {
-    const before = isPlainObject(local[key]) ? local[key] : {};
-    const part = isPlainObject(incoming[key]) ? incoming[key] : {};
-    next = { ...local };
-    next[key] = mode === 'replace' ? part : mergeJson(before, part, mode);
-    for (const k of Object.keys(next[key])) {
-      if (!(k in before)) counts.added += 1;
-      else if (JSON.stringify(before[k]) !== JSON.stringify(next[key][k])) counts.updated += 1;
+    const before = mcpMap(local);
+    const part = mcpMap(incoming);
+    const result = mode === 'replace' ? part : mergeJson(before, part, mode);
+    if (mcpNested(local) || mcpNested(incoming)) {
+      const outer = mcpNested(local) ? local.mcp : incoming.mcp;
+      next = { ...local, mcp: { ...omit(outer, ['servers']), servers: result } };
+    } else {
+      next = { ...local, mcp: result };
     }
-    if (mode === 'replace') counts.removed += Object.keys(before).filter((k) => !(k in next[key])).length;
+    for (const k of Object.keys(result)) {
+      if (!(k in before)) counts.added += 1;
+      else if (JSON.stringify(before[k]) !== JSON.stringify(result[k])) counts.updated += 1;
+    }
+    if (mode === 'replace') counts.removed += Object.keys(before).filter((k) => !(k in result)).length;
   } else {
     const before = omit(local, ['mcp']);
     const part = omit(incoming, ['mcp']);

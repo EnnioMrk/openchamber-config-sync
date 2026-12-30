@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- MCP servers in the `mcp.servers` layout export one per server and merge per server.
+- Import confirm works inside the sandboxed panel: click Apply import, then Confirm import.
+- Bundles are written and read as .zip in `/home/openchamber/config-export/`.
+
 ## 0.1.0
 
 - Export OpenChamber settings, MCP servers, other OpenCode config, skills, agents, commands and global instructions to a bundle folder.
