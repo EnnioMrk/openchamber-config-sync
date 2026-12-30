@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Apply import stays enabled; the mode hint hides once a mode is picked.
+
 ## 0.2.2
 
 - Apply import is disabled until a group has a mode, with a note beside it.

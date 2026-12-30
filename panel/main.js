@@ -2330,7 +2330,7 @@
   // panel/src/main.js
   var host = connectHost();
   var app = document.getElementById("app");
-  var PANEL_VERSION = "0.2.2";
+  var PANEL_VERSION = "0.2.4";
   var MODE_LABEL = {
     skip: "Do nothing",
     add: "Only add what is new",
@@ -2447,9 +2447,9 @@
       <h2>What to bring over</h2>
       ${bundle.groups ? inv.groups.map((g) => bundle.groups[g.id] ? groupCard(g) : "").join("") : ""}
       <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/openchamber-config-pre-import-…</span> before anything changes.</div>
-      <div class="actions"><button class="${state.armed ? "primary" : ""}" data-action="apply" ${state.busy || !hasPicked() ? "disabled" : ""}>${state.armed ? "Confirm import" : "Apply import"}</button>
+      <div class="actions"><button class="${state.armed ? "primary" : ""}" data-action="apply" ${state.busy ? "disabled" : ""}>${state.armed ? "Confirm import" : "Apply import"}</button>
         ${state.armed ? `<button data-action="cancel" ${state.busy ? "disabled" : ""}>Cancel</button>` : ""}</div>
-      ${!hasPicked() ? '<p class="note" id="import-status">Pick a mode above for at least one group.</p>' : ""}
+      ${!hasPicked() ? '<p class="note" id="pick-hint">Pick a mode above for at least one group.</p>' : ""}
       ${state.error || state.message ? `<p class="${state.error ? "err " : ""}result" id="import-status">${esc(state.error || state.message)}</p>` : ""}
     </section>` : ""}
 
@@ -2477,6 +2477,9 @@
     app.querySelectorAll('input[type="radio"][name^="g-"]').forEach((radio) => {
       radio.onchange = () => {
         state.decisions[radio.name.slice(2)] = radio.value;
+        const hint = app.querySelector("#pick-hint");
+        if (hint)
+          hint.hidden = hasPicked();
       };
     });
     const read = app.querySelector("#bundle-path");

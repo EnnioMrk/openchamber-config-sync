@@ -1,6 +1,6 @@
 {
   "name": "@ennio/openchamber-config-sync",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "description": "OpenChamber extension: move settings, skills, MCP servers, agents, commands and instructions to another instance, one group at a time.",
