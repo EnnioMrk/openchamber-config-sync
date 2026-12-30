@@ -1,8 +1,8 @@
 # Config Sync for OpenChamber
 
-Move your OpenChamber setup to another instance. Settings, MCP servers, skills, agents, commands and global instructions travel in one bundle folder. On import you decide for each group what happens.
+Move your OpenChamber setup to another instance. Settings, MCP servers, skills, agents, commands and global instructions travel in one .zip bundle. On import you decide for each group what happens.
 
-Install it on both instances. Export on one, copy the bundle folder to the other, import there.
+Install it on both instances. Export on one, copy the .zip bundle to the other, import there.
 
 ## What it carries
 
@@ -38,7 +38,7 @@ Global instructions: **Do nothing** or **Use only the bundle**.
 
 ## Safety
 
-- Before any import the extension writes the current state to `/home/openchamber/config-export/openchamber-config-pre-import-<timestamp>/`. That folder is a valid bundle, so it imports back.
+- Before any import the extension writes the current state to `/home/openchamber/config-export/openchamber-config-pre-import-<timestamp>.zip`. That file is a valid bundle, so it imports back.
 - Credential-like values are left out of a bundle: keys that read like `token`, `secret`, `password`, `apiKey`, `authorization`, `cookie`, `private_key`. They are listed after export. A checkbox keeps them, and a bundle with them is a credential file.
 - `projects` is stripped from `settings.json`. A replace of settings keeps the target's own project list.
 - Reload OpenChamber (Ctrl+R) after an import: the running page keeps the values it loaded before.
@@ -49,10 +49,10 @@ In OpenChamber: **Settings → Extensions** → paste the repository URL or the 
 
 The extension ships a local service. It runs with your user access and does the file work; the panel itself stays sandboxed and has no network.
 
-## Layout of a bundle
+## Layout of a bundle (.zip)
 
 ```
-/home/openchamber/config-export/openchamber-config-<timestamp>/
+/home/openchamber/config-export/openchamber-config-<timestamp>.zip
   manifest.json
   settings/settings.json
   settings/preferences.json
@@ -63,7 +63,7 @@ The extension ships a local service. It runs with your user access and does the 
   opencode/commands/<name>.md
 ```
 
-`manifest.json` names the groups the bundle carries and the values left out.
+`manifest.json` is at the zip root. It names the groups the bundle carries and the values left out. The zip is stored without compression and reads zips written with deflate too.
 
 ## Development
 

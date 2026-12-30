@@ -39,7 +39,8 @@ const ALL = { settings: true, mcp: true, opencode: true, skills: true, agents: t
 
 test('export leaves out credentials and machine paths', () => {
   seed();
-  const { dir, manifest } = svc.exportConfig(path.join(svc.ROOT, 'b1'), { include: ALL });
+  const { manifest } = svc.exportConfig(path.join(svc.ROOT, 'b1'), { include: ALL });
+  const dir = path.join(svc.ROOT, 'b1');
   const settings = JSON.parse(fs.readFileSync(path.join(dir, 'settings/settings.json'), 'utf8'));
   const opencode = JSON.parse(fs.readFileSync(path.join(dir, 'opencode/opencode.json'), 'utf8'));
   assert.deepEqual(settings.projects, undefined);
@@ -54,10 +55,10 @@ test('export leaves out credentials and machine paths', () => {
 test('inventory reports new, same and only-here items', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b2');
-  svc.exportConfig(dir, { include: ALL });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
   write(path.join(P.skills, 'gamma/SKILL.md'), '# gamma');
   fs.rmSync(path.join(P.skills, 'beta'), { recursive: true });
-  const inv = svc.inventory(`~/${path.relative(home, dir)}`);
+  const inv = svc.inventory(`~/${path.relative(home, dir)}.zip`);
   assert.deepEqual(inv.bundle.diff.skills.added, ['beta']);
   assert.deepEqual(inv.bundle.diff.skills.conflict, ['alpha']);
   assert.deepEqual(inv.bundle.diff.skills.onlyLocal, ['gamma']);
@@ -67,10 +68,10 @@ test('inventory reports new, same and only-here items', () => {
 test('import with add mode changes nothing that exists', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b3');
-  svc.exportConfig(dir, { include: ALL });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
   write(path.join(P.skills, 'alpha/SKILL.md'), '# alpha local');
   fs.rmSync(path.join(P.skills, 'beta'), { recursive: true });
-  svc.importConfig(dir, { skills: 'add' });
+  svc.importConfig(`${dir}.zip`, { skills: 'add' });
   assert.equal(fs.readFileSync(path.join(P.skills, 'alpha/SKILL.md'), 'utf8'), '# alpha local');
   assert.ok(fs.existsSync(path.join(P.skills, 'beta/SKILL.md')));
 });
@@ -78,10 +79,10 @@ test('import with add mode changes nothing that exists', () => {
 test('import with merge overwrites the same name and copies supporting files', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b4');
-  svc.exportConfig(dir, { include: ALL });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
   write(path.join(P.skills, 'alpha/SKILL.md'), '# alpha local');
   fs.rmSync(path.join(P.skills, 'alpha/notes.md'));
-  svc.importConfig(dir, { skills: 'merge' });
+  svc.importConfig(`${dir}.zip`, { skills: 'merge' });
   assert.equal(fs.readFileSync(path.join(P.skills, 'alpha/SKILL.md'), 'utf8'), '# alpha v1');
   assert.equal(fs.readFileSync(path.join(P.skills, 'alpha/notes.md'), 'utf8'), 'alpha note');
 });
@@ -89,10 +90,10 @@ test('import with merge overwrites the same name and copies supporting files', (
 test('import with replace removes old items and adds new ones', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b5');
-  svc.exportConfig(dir, { include: ALL });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
   write(path.join(P.skills, 'gamma/SKILL.md'), '# gamma');
   fs.rmSync(path.join(P.skills, 'beta'), { recursive: true });
-  const result = svc.importConfig(dir, { skills: 'replace', mcp: 'replace', settings: 'replace' });
+  const result = svc.importConfig(`${dir}.zip`, { skills: 'replace', mcp: 'replace', settings: 'replace' });
   assert.equal(fs.existsSync(path.join(P.skills, 'gamma')), false);
   assert.ok(fs.existsSync(path.join(P.skills, 'beta/SKILL.md')));
   assert.equal(result.results.skills.removed, 1);
@@ -107,15 +108,15 @@ test('import with replace removes old items and adds new ones', () => {
 test('settings add keeps local values, overwrite takes bundle values', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b6');
-  svc.exportConfig(dir, { include: ALL });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
   write(P.settings, { theme: 'light', newKey: 'keep me', projects: [] });
-  svc.importConfig(dir, { settings: 'add' });
+  svc.importConfig(`${dir}.zip`, { settings: 'add' });
   let settings = JSON.parse(fs.readFileSync(P.settings, 'utf8'));
   assert.equal(settings.theme, 'light');
   assert.equal(settings.terminal.shell, 'zsh');
   assert.equal(settings.newKey, 'keep me');
 
-  svc.importConfig(dir, { settings: 'overwrite' });
+  svc.importConfig(`${dir}.zip`, { settings: 'overwrite' });
   settings = JSON.parse(fs.readFileSync(P.settings, 'utf8'));
   assert.equal(settings.theme, 'dark');
   assert.equal(settings.newKey, 'keep me');
@@ -124,10 +125,11 @@ test('settings add keeps local values, overwrite takes bundle values', () => {
 test('a pre-import backup is importable', () => {
   seed();
   const dir = path.join(svc.ROOT, 'b7');
-  svc.exportConfig(dir, { include: ALL });
-  const result = svc.importConfig(dir, { agents: 'replace' });
+  svc.exportZip(`${dir}.zip`, { include: ALL });
+  const result = svc.importConfig(`${dir}.zip`, { agents: 'replace' });
   const backup = path.join(home, result.backup.slice(2));
-  assert.ok(fs.existsSync(path.join(backup, 'manifest.json')));
+  assert.ok(backup.endsWith('.zip'));
+  assert.ok(fs.existsSync(backup));
   const inv = svc.inventory(result.backup);
   assert.deepEqual(inv.bundle.diff.agents.added, []);
 });

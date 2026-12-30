@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 
 const HOME = process.env.HOME || os.homedir();
 export const ROOT = path.join(HOME, 'config-export');
@@ -168,6 +169,166 @@ function diffKeys(localObj, bundleObj) {
   return { added, conflict, onlyLocal };
 }
 
+
+// ---------- zip (stored + deflate, no dependencies) ----------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function dosTime(date = new Date()) {
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  return { time, day };
+}
+
+export function writeZip(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  const { time, day } = dosTime();
+  for (const file of files) {
+    const name = Buffer.from(file.name.replace(/\\/g, '/'), 'utf8');
+    const data = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data);
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); // utf8 names
+    local.writeUInt16LE(0, 8); // stored
+    local.writeUInt16LE(time, 10);
+    local.writeUInt16LE(day, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(time, 12);
+    central.writeUInt16LE(day, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+
+    locals.push(local, name, data);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const centralSize = centrals.reduce((n, b) => n + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
+
+export function readZip(buf) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('Not a zip file');
+  const count = buf.readUInt16LE(eocd + 10);
+  let at = buf.readUInt32LE(eocd + 16);
+  const out = [];
+  for (let n = 0; n < count; n += 1) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error('Damaged zip central directory');
+    const method = buf.readUInt16LE(at + 10);
+    const compSize = buf.readUInt32LE(at + 20);
+    const uncompSize = buf.readUInt32LE(at + 24);
+    const nameLen = buf.readUInt16LE(at + 28);
+    const extraLen = buf.readUInt16LE(at + 30);
+    const commentLen = buf.readUInt16LE(at + 32);
+    const localOffset = buf.readUInt32LE(at + 42);
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLen);
+    const localNameLen = buf.readUInt16LE(localOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localOffset + 28);
+    const start = localOffset + 30 + localNameLen + localExtraLen;
+    const raw = buf.subarray(start, start + compSize);
+    let data;
+    if (method === 0) data = Buffer.from(raw);
+    else if (method === 8) data = zlib.inflateRawSync(raw);
+    else throw new Error(`Unsupported zip compression method ${method} in ${name}`);
+    if (data.length !== uncompSize) throw new Error(`Bad size for ${name}`);
+    out.push({ name, data });
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
+function unzipTo(zipPath, dest) {
+  for (const entry of readZip(fs.readFileSync(zipPath))) {
+    const clean = safeRel(entry.name);
+    if (!clean || entry.name.endsWith('/')) continue;
+    const out = path.join(dest, clean);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, entry.data);
+  }
+  return dest;
+}
+
+export function exportZip(zipPath, options = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'config-sync-export-'));
+  try {
+    const { manifest } = exportConfig(tmp, options);
+    const files = walkFiles(tmp).map((rel) => ({ name: rel, data: fs.readFileSync(path.join(tmp, rel)) }));
+    files.sort((a, b) => (a.name === 'manifest.json' ? -1 : b.name === 'manifest.json' ? 1 : a.name.localeCompare(b.name)));
+    fs.mkdirSync(path.dirname(zipPath), { recursive: true });
+    fs.writeFileSync(zipPath, writeZip(files));
+    return { file: zipPath, manifest };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// A bundle path is a .zip file. A plain folder still works for development.
+function withBundle(bundlePath, fn) {
+  const abs = expandHome(bundlePath);
+  if (/\.zip$/i.test(abs)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'config-sync-import-'));
+    try {
+      if (!isFile(abs)) throw new Error(`No bundle file at ${bundlePath}`);
+      return fn(unzipTo(abs, tmp), true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  return fn(abs, false);
+}
+
 // ---------- bundle layout ----------
 
 function bundleFile(target, rel) {
@@ -280,12 +441,11 @@ function compare(kind, localNames, bundleNames) {
 export function inventory(bundlePath) {
   const local = localState();
   const bundles = list(ROOT)
-    .filter((e) => e.isDirectory() && e.name.startsWith(BUNDLE_PREFIX))
-    .map((e) => path.join(ROOT, e.name))
-    .filter((dir) => !!bundleState(dir))
+    .filter((e) => e.isFile() && e.name.startsWith(BUNDLE_PREFIX) && e.name.endsWith('.zip'))
+    .map((e) => e.name)
     .sort()
     .reverse()
-    .map((dir) => `~/${path.relative(HOME, dir)}`);
+    .map((name) => `~/${path.relative(HOME, path.join(ROOT, name))}`);
 
   const result = {
     home: HOME,
@@ -313,32 +473,33 @@ export function inventory(bundlePath) {
   };
 
   if (!bundlePath) return result;
-  const dir = expandHome(bundlePath);
-  const state = bundleState(dir);
-  if (!state) {
-    result.error = `No bundle manifest at ${bundlePath}`;
-    return result;
-  }
-  result.bundle = {
-    path: `~/${path.relative(HOME, dir)}`,
-    createdAt: state.manifest.createdAt,
-    groups: state.manifest.groups,
-    stripped: state.manifest.stripped || [],
-    diff: {
-      settings: diffKeys(local.settings, state.settings),
-      mcp: diffKeys(local.mcp, state.mcp),
-      opencode: diffKeys(local.opencode, state.opencode),
-      skills: compare('tree', local.skills, state.skills),
-      agents: compare('tree', local.agents, state.agents),
-      commands: compare('tree', local.commands, state.commands),
-      instructions: {
-        added: state.instructions && !local.instructions ? ['AGENTS.md'] : [],
-        conflict: state.instructions && local.instructions ? ['AGENTS.md'] : [],
-        onlyLocal: [],
+  return withBundle(bundlePath, (dir) => {
+    const state = bundleState(dir);
+    if (!state) {
+      result.error = `No bundle manifest in ${bundlePath}`;
+      return result;
+    }
+    result.bundle = {
+      path: prettyPath(bundlePath),
+      createdAt: state.manifest.createdAt,
+      groups: state.manifest.groups,
+      stripped: state.manifest.stripped || [],
+      diff: {
+        settings: diffKeys(local.settings, state.settings),
+        mcp: diffKeys(local.mcp, state.mcp),
+        opencode: diffKeys(local.opencode, state.opencode),
+        skills: compare('tree', local.skills, state.skills),
+        agents: compare('tree', local.agents, state.agents),
+        commands: compare('tree', local.commands, state.commands),
+        instructions: {
+          added: state.instructions && !local.instructions ? ['AGENTS.md'] : [],
+          conflict: state.instructions && local.instructions ? ['AGENTS.md'] : [],
+          onlyLocal: [],
+        },
       },
-    },
-  };
-  return result;
+    };
+    return result;
+  });
 }
 
 function expandHome(p) {
@@ -467,14 +628,19 @@ function applyInstructions(dir, mode, counts) {
   return counts;
 }
 
+function prettyPath(p) {
+  const abs = expandHome(p);
+  return abs.startsWith(HOME + path.sep) ? `~/${path.relative(HOME, abs)}` : abs;
+}
+
 export function importConfig(bundlePath, decisions = {}) {
-  const dir = expandHome(bundlePath);
+  return withBundle(bundlePath, (dir) => {
   const state = bundleState(dir);
-  if (!state) throw new Error(`No bundle manifest at ${bundlePath}`);
+  if (!state) throw new Error(`No bundle manifest in ${bundlePath}`);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupDir = path.join(ROOT, `${BACKUP_PREFIX}${stamp}`);
-  exportConfig(backupDir, {
+  const backupDir = path.join(ROOT, `${BACKUP_PREFIX}${stamp}.zip`);
+  exportZip(backupDir, {
     include: { settings: true, mcp: true, opencode: true, skills: true, agents: true, commands: true, instructions: true },
     includeSecrets: true,
   });
@@ -500,9 +666,10 @@ export function importConfig(bundlePath, decisions = {}) {
   }
 
   return {
-    backup: `~/${path.relative(HOME, backupDir)}`,
+    backup: prettyPath(backupDir),
     results,
   };
+  });
 }
 
 // ---------- http ----------
@@ -552,10 +719,10 @@ export function createServer(token = '') {
       if (req.method === 'POST' && url.pathname === '/export') {
         const body = await readBody(req);
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const target = body.path ? expandHome(body.path) : path.join(ROOT, `${BUNDLE_PREFIX}${stamp}`);
-        const result = exportConfig(target, body);
+        const target = body.path ? expandHome(body.path) : path.join(ROOT, `${BUNDLE_PREFIX}${stamp}.zip`);
+        const result = exportZip(target, body);
         return json(res, 200, {
-          dir: `~/${path.relative(HOME, result.dir)}`,
+          dir: prettyPath(result.file),
           groups: Object.keys(result.manifest.groups),
           stripped: result.manifest.stripped,
         });

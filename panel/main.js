@@ -2423,7 +2423,7 @@
           <span>${esc(label)}</span><span class="count">${esc(inv.local[id] ?? 0)}</span></label>`).join("")}
       <label class="row warn"><input type="checkbox" data-secrets ${state.includeSecrets ? "checked" : ""} />
         <span>Keep credential values (tokens, keys, passwords)</span></label>
-      <div class="note">Writes a folder in <span class="mono">${esc(inv.root)}/</span>. Copy it to the other machine, into the same folder.</div>
+      <div class="note">Writes a .zip file in <span class="mono">${esc(inv.root)}/</span>. Copy it to the other machine, into the same folder.</div>
       <div class="actions"><button class="primary" data-action="export" ${state.busy ? "disabled" : ""}>Export</button></div>
     </section>
 
@@ -2433,9 +2433,9 @@
              <select id="bundle-select">
                <option value="">Choose a bundle…</option>
                ${inv.bundles.map((b) => `<option value="${esc(b)}" ${bundle && bundle.path === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
-             </select>` : '<div class="note">No bundle found yet. Export one, or copy a bundle folder into the export folder.</div>'}
+             </select>` : '<div class="note">No bundle found yet. Export one, or copy a bundle .zip into the export folder.</div>'}
       <div class="actions">
-        <input type="text" id="bundle-path" placeholder="/home/openchamber/config-export/openchamber-config-…" value="${esc(bundle ? bundle.path : "")}" />
+        <input type="text" id="bundle-path" placeholder="/home/openchamber/config-export/openchamber-config-….zip" value="${esc(bundle ? bundle.path : "")}" />
         <button data-action="read" ${state.busy ? "disabled" : ""}>Read</button>
       </div>
     </section>
