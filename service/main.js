@@ -6,7 +6,9 @@ import path from 'node:path';
 import os from 'node:os';
 
 const HOME = process.env.HOME || os.homedir();
-export const ROOT = path.join(HOME, 'openchamber-config-sync');
+export const ROOT = HOME;
+export const BUNDLE_PREFIX = 'openchamber-config-';
+export const BACKUP_PREFIX = 'openchamber-config-pre-import-';
 const OC = path.join(HOME, '.config', 'openchamber');
 const OPC = path.join(HOME, '.config', 'opencode');
 
@@ -278,7 +280,7 @@ function compare(kind, localNames, bundleNames) {
 export function inventory(bundlePath) {
   const local = localState();
   const bundles = list(ROOT)
-    .filter((e) => e.isDirectory())
+    .filter((e) => e.isDirectory() && e.name.startsWith(BUNDLE_PREFIX))
     .map((e) => path.join(ROOT, e.name))
     .filter((dir) => !!bundleState(dir))
     .sort()
@@ -287,7 +289,7 @@ export function inventory(bundlePath) {
 
   const result = {
     home: HOME,
-    root: `~/${path.relative(HOME, ROOT)}`,
+    root: HOME,
     groups: GROUPS,
     paths: {
       settings: `~/${path.relative(HOME, PATHS.settings)}`,
@@ -471,7 +473,7 @@ export function importConfig(bundlePath, decisions = {}) {
   if (!state) throw new Error(`No bundle manifest at ${bundlePath}`);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupDir = path.join(ROOT, `pre-import-${stamp}`);
+  const backupDir = path.join(ROOT, `${BACKUP_PREFIX}${stamp}`);
   exportConfig(backupDir, {
     include: { settings: true, mcp: true, opencode: true, skills: true, agents: true, commands: true, instructions: true },
     includeSecrets: true,
@@ -550,7 +552,7 @@ export function createServer(token = '') {
       if (req.method === 'POST' && url.pathname === '/export') {
         const body = await readBody(req);
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const target = body.path ? expandHome(body.path) : path.join(ROOT, stamp);
+        const target = body.path ? expandHome(body.path) : path.join(ROOT, `${BUNDLE_PREFIX}${stamp}`);
         const result = exportConfig(target, body);
         return json(res, 200, {
           dir: `~/${path.relative(HOME, result.dir)}`,

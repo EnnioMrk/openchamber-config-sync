@@ -38,7 +38,7 @@ Global instructions: **Do nothing** or **Use only the bundle**.
 
 ## Safety
 
-- Before any import the extension writes the current state to `~/openchamber-config-sync/pre-import-<timestamp>/`. That folder is a valid bundle, so it imports back.
+- Before any import the extension writes the current state to `/home/openchamber/openchamber-config-pre-import-<timestamp>/`. That folder is a valid bundle, so it imports back.
 - Credential-like values are left out of a bundle: keys that read like `token`, `secret`, `password`, `apiKey`, `authorization`, `cookie`, `private_key`. They are listed after export. A checkbox keeps them, and a bundle with them is a credential file.
 - `projects` is stripped from `settings.json`. A replace of settings keeps the target's own project list.
 - Reload OpenChamber (Ctrl+R) after an import: the running page keeps the values it loaded before.
@@ -52,7 +52,7 @@ The extension ships a local service. It runs with your user access and does the 
 ## Layout of a bundle
 
 ```
-~/openchamber-config-sync/<timestamp>/
+/home/openchamber/openchamber-config-<timestamp>/
   manifest.json
   settings/settings.json
   settings/preferences.json

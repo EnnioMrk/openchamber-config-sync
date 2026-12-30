@@ -111,7 +111,7 @@ function render() {
       ).join('')}
       <label class="row warn"><input type="checkbox" data-secrets ${state.includeSecrets ? 'checked' : ''} />
         <span>Keep credential values (tokens, keys, passwords)</span></label>
-      <div class="note">Writes a folder in <span class="mono">${esc(inv.root)}</span>. Copy it to the other machine, into the same folder.</div>
+      <div class="note">Writes a folder in <span class="mono">${esc(inv.root)}/</span>. Copy it to the other machine, into the same folder.</div>
       <div class="actions"><button class="primary" data-action="export" ${state.busy ? 'disabled' : ''}>Export</button></div>
     </section>
 
@@ -127,7 +127,7 @@ function render() {
           : '<div class="note">No bundle found yet. Export one, or copy a bundle folder into the export folder.</div>'
       }
       <div class="actions">
-        <input type="text" id="bundle-path" placeholder="~/openchamber-config-sync/2026-…" value="${esc(bundle ? bundle.path : '')}" />
+        <input type="text" id="bundle-path" placeholder="/home/openchamber/openchamber-config-…" value="${esc(bundle ? bundle.path : '')}" />
         <button data-action="read" ${state.busy ? 'disabled' : ''}>Read</button>
       </div>
     </section>
@@ -136,7 +136,7 @@ function render() {
     <section>
       <h2>What to bring over</h2>
       ${bundle.groups ? inv.groups.map((g) => (bundle.groups[g.id] ? groupCard(g) : '')).join('') : ''}
-      <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/pre-import-…</span> before anything changes.</div>
+      <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/openchamber-config-pre-import-…</span> before anything changes.</div>
       <div class="actions"><button class="primary" data-action="apply" ${state.busy ? 'disabled' : ''}>Apply import</button></div>
     </section>` : ''}
 
