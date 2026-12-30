@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Panel shows its version.
+- Import status and errors show next to the Apply import button.
+
 ## 0.2.0
 
 - MCP servers in the `mcp.servers` layout export one per server and merge per server.

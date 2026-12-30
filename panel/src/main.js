@@ -2,6 +2,7 @@ import { connectHost } from '@openchamber/sdk';
 
 const host = connectHost();
 const app = document.getElementById('app');
+const PANEL_VERSION = '0.2.1';
 
 const MODE_LABEL = {
   skip: 'Do nothing',
@@ -101,7 +102,7 @@ function render() {
   }
   const bundle = state.bundle;
   app.innerHTML = `
-    <h1>Config Sync</h1>
+    <h1>Config Sync <small style="font-weight:400;color:var(--muted)">v${PANEL_VERSION}</small></h1>
     <p class="sub">Move this instance's config to another instance. One decision per group.</p>
 
     <section>
@@ -139,11 +140,12 @@ function render() {
       ${bundle.groups ? inv.groups.map((g) => (bundle.groups[g.id] ? groupCard(g) : '')).join('') : ''}
       <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/openchamber-config-pre-import-…</span> before anything changes.</div>
       <div class="actions"><button class="${state.armed ? 'primary' : ''}" data-action="apply" ${state.busy ? 'disabled' : ''}>${state.armed ? 'Confirm import' : 'Apply import'}</button>
-        ${state.armed ? `<button data-action="cancel" ${state.busy ? 'disabled' : ''}>Cancel</button><span class="note">Click again to write these groups.</span>` : ''}</div>
+        ${state.armed ? `<button data-action="cancel" ${state.busy ? 'disabled' : ''}>Cancel</button>` : ''}</div>
+      ${state.error || state.message ? `<p class="${state.error ? 'err ' : ''}result" id="import-status">${esc(state.error || state.message)}</p>` : ''}
     </section>` : ''}
 
-    ${state.error ? `<p class="err result">${esc(state.error)}</p>` : ''}
-    ${state.message ? `<p class="result">${esc(state.message)}</p>` : ''}
+    ${!bundle && state.error ? `<p class="err result">${esc(state.error)}</p>` : ''}
+    ${!bundle && state.message ? `<p class="result">${esc(state.message)}</p>` : ''}
   `;
   bind();
 }
@@ -171,6 +173,7 @@ function bind() {
 }
 
 async function run(action) {
+  console.log('[config-sync] action', action, 'busy', state.busy);
   if (state.busy) return;
   state.error = '';
   state.message = '';
