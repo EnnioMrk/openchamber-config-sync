@@ -1,0 +1,578 @@
+#!/usr/bin/env node
+// Config Sync local service. Does all disk work: export, inventory, import.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+const HOME = process.env.HOME || os.homedir();
+export const ROOT = path.join(HOME, 'openchamber-config-sync');
+const OC = path.join(HOME, '.config', 'openchamber');
+const OPC = path.join(HOME, '.config', 'opencode');
+
+export const PATHS = {
+  settings: path.join(OC, 'settings.json'),
+  preferences: path.join(OC, 'preferences.json'),
+  opencode: path.join(OPC, 'opencode.json'),
+  instructions: path.join(OPC, 'AGENTS.md'),
+  skills: path.join(OPC, 'skills'),
+  agents: path.join(OPC, 'agents'),
+  commands: path.join(OPC, 'commands'),
+};
+
+export const FORMAT = 'openchamber-config-sync';
+export const FORMAT_VERSION = 1;
+
+// Each group is asked separately on import.
+export const GROUPS = [
+  { id: 'settings', label: 'OpenChamber settings', kind: 'json', modes: ['skip', 'add', 'overwrite', 'replace'] },
+  { id: 'mcp', label: 'MCP servers', kind: 'json', modes: ['skip', 'add', 'overwrite', 'replace'] },
+  { id: 'opencode', label: 'OpenCode config (other keys)', kind: 'json', modes: ['skip', 'add', 'overwrite', 'replace'] },
+  { id: 'skills', label: 'Skills', kind: 'tree', modes: ['skip', 'add', 'merge', 'replace'] },
+  { id: 'agents', label: 'Agents', kind: 'tree', modes: ['skip', 'add', 'merge', 'replace'] },
+  { id: 'commands', label: 'Commands', kind: 'tree', modes: ['skip', 'add', 'merge', 'replace'] },
+  { id: 'instructions', label: 'Global instructions (AGENTS.md)', kind: 'file', modes: ['skip', 'replace'] },
+];
+
+const SECRET_KEY = /(^|_|\b)(token|secret|password|passwd|apikey|api_key|cookie|bearer|private_key|client_secret|jwt|credential|authorization)($|_)/i;
+
+// ---------- small fs helpers ----------
+
+export function readJson(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    if (!text.trim()) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function writeText(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, text, 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(p) {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function list(p) {
+  try {
+    return fs.readdirSync(p, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+function walkFiles(root, rel = '') {
+  const out = [];
+  for (const entry of list(path.join(root, rel))) {
+    const next = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...walkFiles(root, next));
+    else if (entry.isFile()) out.push(next);
+  }
+  return out;
+}
+
+function copyFile(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+
+function safeRel(rel) {
+  const clean = String(rel || '').replace(/\\/g, '/');
+  if (!clean || clean.startsWith('/') || clean.includes('..') || clean.includes('\0')) return null;
+  return clean;
+}
+
+function omit(obj, keys) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj || {})) if (!keys.includes(k)) out[k] = v;
+  return out;
+}
+
+// Drop credential-like values on the way out. Keep the key names in `stripped`.
+export function stripCredentials(value, prefix, stripped, seen = new Set()) {
+  if (Array.isArray(value)) return value.map((item, i) => stripCredentials(item, `${prefix}[${i}]`, stripped, seen));
+  if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    const at = `${prefix}.${k}`;
+    if (SECRET_KEY.test(k) && (typeof v === 'string' ? v.length > 0 : v != null)) {
+      stripped.push(at);
+      continue;
+    }
+    out[k] = stripCredentials(v, at, stripped, seen);
+  }
+  return out;
+}
+
+function isPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+// add: only keys the local side lacks. overwrite: bundle wins, local-only keys stay.
+export function mergeJson(local, bundle, mode) {
+  if (mode === 'add') {
+    if (!isPlainObject(local) || !isPlainObject(bundle)) return local === undefined ? bundle : local;
+    const out = { ...local };
+    for (const [k, v] of Object.entries(bundle)) {
+      if (!(k in out)) out[k] = v;
+      else if (isPlainObject(out[k]) && isPlainObject(v)) out[k] = mergeJson(out[k], v, 'add');
+    }
+    return out;
+  }
+  if (mode === 'overwrite') {
+    if (!isPlainObject(local) || !isPlainObject(bundle)) return bundle;
+    const out = { ...local };
+    for (const [k, v] of Object.entries(bundle)) {
+      out[k] = isPlainObject(out[k]) && isPlainObject(v) ? mergeJson(out[k], v, 'overwrite') : v;
+    }
+    return out;
+  }
+  return bundle;
+}
+
+function diffKeys(localObj, bundleObj) {
+  const local = isPlainObject(localObj) ? localObj : {};
+  const bundle = isPlainObject(bundleObj) ? bundleObj : {};
+  const added = Object.keys(bundle).filter((k) => !(k in local));
+  const conflict = Object.keys(bundle).filter((k) => k in local);
+  const onlyLocal = Object.keys(local).filter((k) => !(k in bundle));
+  return { added, conflict, onlyLocal };
+}
+
+// ---------- bundle layout ----------
+
+function bundleFile(target, rel) {
+  return path.join(target, rel);
+}
+
+export function exportConfig(target, options = {}) {
+  const include = options.include || {};
+  const withSecrets = options.includeSecrets === true;
+  const manifest = {
+    format: FORMAT,
+    version: FORMAT_VERSION,
+    createdAt: new Date().toISOString(),
+    groups: {},
+    stripped: [],
+  };
+
+  if (include.settings) {
+    const keys = new Set();
+    for (const [name, file] of [['settings', PATHS.settings], ['preferences', PATHS.preferences]]) {
+      let doc = readJson(file);
+      if (!doc) continue;
+      if (name === 'settings') {
+        if (doc.projects) manifest.stripped.push('settings.json.projects');
+        doc = omit(doc, ['projects']);
+      }
+      if (!withSecrets) doc = stripCredentials(doc, `${name}.json`, manifest.stripped);
+      writeJson(bundleFile(target, `settings/${name}.json`), doc);
+      for (const k of Object.keys(doc)) keys.add(k);
+    }
+    manifest.groups.settings = { keys: [...keys] };
+  }
+
+  if (include.mcp || include.opencode) {
+    let doc = readJson(PATHS.opencode) || {};
+    if (!withSecrets) doc = stripCredentials(doc, 'opencode.json', manifest.stripped);
+    writeJson(bundleFile(target, 'opencode/opencode.json'), doc);
+    if (include.mcp) manifest.groups.mcp = { names: Object.keys(doc.mcp || {}) };
+    if (include.opencode) manifest.groups.opencode = { keys: Object.keys(omit(doc, ['mcp'])) };
+  }
+
+  for (const [id, dir] of [['skills', PATHS.skills], ['agents', PATHS.agents], ['commands', PATHS.commands]]) {
+    if (!include[id]) continue;
+    const names = new Set();
+    const files = walkFiles(dir);
+    for (const rel of files) {
+      const clean = safeRel(rel);
+      if (!clean) continue;
+      names.add(id === 'skills' ? clean.split('/')[0] : clean);
+      copyFile(path.join(dir, clean), bundleFile(target, `opencode/${id}/${clean}`));
+    }
+    manifest.groups[id] = { names: [...names].sort(), files: files.length };
+  }
+
+  if (include.instructions && isFile(PATHS.instructions)) {
+    const text = fs.readFileSync(PATHS.instructions, 'utf8');
+    writeText(bundleFile(target, 'opencode/AGENTS.md'), text);
+    manifest.groups.instructions = { chars: text.length };
+  }
+
+  writeJson(bundleFile(target, 'manifest.json'), manifest);
+  return { dir: target, manifest };
+}
+
+function localState() {
+  const settings = readJson(PATHS.settings) || {};
+  const preferences = readJson(PATHS.preferences) || {};
+  const opencode = readJson(PATHS.opencode) || {};
+  return {
+    settings: { ...omit(settings, ['projects']), ...preferences },
+    mcp: opencode.mcp || {},
+    opencode: omit(opencode, ['mcp']),
+    skills: list(PATHS.skills).filter((e) => e.isDirectory()).map((e) => e.name),
+    agents: walkFiles(PATHS.agents),
+    commands: walkFiles(PATHS.commands),
+    instructions: isFile(PATHS.instructions),
+  };
+}
+
+function bundleState(dir) {
+  const manifest = readJson(bundleFile(dir, 'manifest.json'));
+  if (!manifest || manifest.format !== FORMAT) return null;
+  const settingsFiles = [
+    readJson(bundleFile(dir, 'settings/settings.json')),
+    readJson(bundleFile(dir, 'settings/preferences.json')),
+  ].filter(Boolean);
+  const opencodeDoc = readJson(bundleFile(dir, 'opencode/opencode.json')) || {};
+  return {
+    manifest,
+    settings: Object.assign({}, ...settingsFiles),
+    mcp: opencodeDoc.mcp || {},
+    opencode: omit(opencodeDoc, ['mcp']),
+    skills: manifest.groups.skills?.names || [],
+    agents: manifest.groups.agents?.names || [],
+    commands: manifest.groups.commands?.names || [],
+    instructions: !!manifest.groups.instructions,
+  };
+}
+
+function compare(kind, localNames, bundleNames) {
+  const local = new Set(localNames);
+  const incoming = new Set(bundleNames);
+  return {
+    added: [...incoming].filter((n) => !local.has(n)),
+    conflict: [...incoming].filter((n) => local.has(n)),
+    onlyLocal: [...local].filter((n) => !incoming.has(n)),
+  };
+}
+
+export function inventory(bundlePath) {
+  const local = localState();
+  const bundles = list(ROOT)
+    .filter((e) => e.isDirectory())
+    .map((e) => path.join(ROOT, e.name))
+    .filter((dir) => !!bundleState(dir))
+    .sort()
+    .reverse()
+    .map((dir) => `~/${path.relative(HOME, dir)}`);
+
+  const result = {
+    home: HOME,
+    root: `~/${path.relative(HOME, ROOT)}`,
+    groups: GROUPS,
+    paths: {
+      settings: `~/${path.relative(HOME, PATHS.settings)}`,
+      opencode: `~/${path.relative(HOME, PATHS.opencode)}`,
+      skills: `~/${path.relative(HOME, PATHS.skills)}`,
+      agents: `~/${path.relative(HOME, PATHS.agents)}`,
+      commands: `~/${path.relative(HOME, PATHS.commands)}`,
+      instructions: `~/${path.relative(HOME, PATHS.instructions)}`,
+    },
+    bundles,
+    local: {
+      settings: Object.keys(local.settings).length,
+      mcp: Object.keys(local.mcp).length,
+      opencode: Object.keys(local.opencode).length,
+      skills: local.skills.length,
+      agents: local.agents.length,
+      commands: local.commands.length,
+      instructions: local.instructions ? 1 : 0,
+    },
+    bundle: null,
+  };
+
+  if (!bundlePath) return result;
+  const dir = expandHome(bundlePath);
+  const state = bundleState(dir);
+  if (!state) {
+    result.error = `No bundle manifest at ${bundlePath}`;
+    return result;
+  }
+  result.bundle = {
+    path: `~/${path.relative(HOME, dir)}`,
+    createdAt: state.manifest.createdAt,
+    groups: state.manifest.groups,
+    stripped: state.manifest.stripped || [],
+    diff: {
+      settings: diffKeys(local.settings, state.settings),
+      mcp: diffKeys(local.mcp, state.mcp),
+      opencode: diffKeys(local.opencode, state.opencode),
+      skills: compare('tree', local.skills, state.skills),
+      agents: compare('tree', local.agents, state.agents),
+      commands: compare('tree', local.commands, state.commands),
+      instructions: {
+        added: state.instructions && !local.instructions ? ['AGENTS.md'] : [],
+        conflict: state.instructions && local.instructions ? ['AGENTS.md'] : [],
+        onlyLocal: [],
+      },
+    },
+  };
+  return result;
+}
+
+function expandHome(p) {
+  const text = String(p || '').trim();
+  if (!text) return '';
+  if (text === '~') return HOME;
+  if (text.startsWith('~/')) return path.join(HOME, text.slice(2));
+  return path.resolve(text);
+}
+
+// ---------- import ----------
+
+function applySettingsGroup(dir, mode, counts, stripped) {
+  for (const [name, file] of [['settings', PATHS.settings], ['preferences', PATHS.preferences]]) {
+    const from = bundleFile(dir, `settings/${name}.json`);
+    if (!isFile(from)) continue;
+    const incoming = readJson(from);
+    if (!incoming) continue;
+    const local = readJson(file) || {};
+    const next = mode === 'replace' ? incoming : mergeJson(local, incoming, mode);
+    const before = isPlainObject(local) ? local : {};
+    for (const k of Object.keys(next)) {
+      if (!(k in before)) counts.added += 1;
+      else if (JSON.stringify(before[k]) !== JSON.stringify(next[k])) counts.updated += 1;
+    }
+    if (mode === 'replace') {
+      counts.removed += Object.keys(before).filter((k) => !(k in next)).length;
+    }
+    // A local settings.json keeps its machine facts, such as projects, when the bundle carries none.
+    const merged =
+      mode === 'replace' && name === 'settings' && local.projects !== undefined
+        ? { ...next, projects: local.projects }
+        : next;
+    writeJson(file, merged);
+  }
+  return counts;
+}
+
+function applyJsonGroup(dir, mode, counts, id) {
+  const from = bundleFile(dir, 'opencode/opencode.json');
+  if (!isFile(from)) return counts;
+  const incoming = readJson(from) || {};
+  const local = readJson(PATHS.opencode) || {};
+  const key = id === 'mcp' ? 'mcp' : null;
+
+  let next;
+  if (key) {
+    const before = isPlainObject(local[key]) ? local[key] : {};
+    const part = isPlainObject(incoming[key]) ? incoming[key] : {};
+    next = { ...local };
+    next[key] = mode === 'replace' ? part : mergeJson(before, part, mode);
+    for (const k of Object.keys(next[key])) {
+      if (!(k in before)) counts.added += 1;
+      else if (JSON.stringify(before[k]) !== JSON.stringify(next[key][k])) counts.updated += 1;
+    }
+    if (mode === 'replace') counts.removed += Object.keys(before).filter((k) => !(k in next[key])).length;
+  } else {
+    const before = omit(local, ['mcp']);
+    const part = omit(incoming, ['mcp']);
+    next = mode === 'replace' ? { ...part } : mergeJson(local, part, mode);
+    if (local.mcp !== undefined) next.mcp = local.mcp;
+    for (const k of Object.keys(part)) {
+      if (!(k in before)) counts.added += 1;
+      else if (JSON.stringify(before[k]) !== JSON.stringify(part[k])) counts.updated += 1;
+    }
+    if (mode === 'replace') counts.removed += Object.keys(before).filter((k) => !(k in part)).length;
+  }
+  writeJson(PATHS.opencode, next);
+  return counts;
+}
+
+function localTopNames(dir, id) {
+  const p = PATH_BY_ID[id];
+  if (id === 'skills') return list(p).filter((e) => e.isDirectory()).map((e) => e.name);
+  return walkFiles(p);
+}
+
+const PATH_BY_ID = { skills: PATHS.skills, agents: PATHS.agents, commands: PATHS.commands };
+
+function applyTreeGroup(dir, mode, counts, id) {
+  const target = PATH_BY_ID[id];
+  const source = bundleFile(dir, `opencode/${id}`);
+  if (!isDir(source)) return counts;
+  const incoming = id === 'skills' ? list(source).filter((e) => e.isDirectory()).map((e) => e.name) : walkFiles(source);
+  const localNames = localTopNames(dir, id);
+  const localSet = new Set(localNames);
+  const incomingSet = new Set(incoming);
+
+  for (const name of incoming) {
+    const clean = safeRel(name);
+    if (!clean) continue;
+    const exists = localSet.has(name);
+    if (mode === 'add' && exists) continue;
+    if (id === 'skills') {
+      const srcDir = bundleFile(source, clean);
+      for (const rel of walkFiles(srcDir)) {
+        copyFile(path.join(srcDir, rel), path.join(target, clean, rel));
+      }
+    } else {
+      copyFile(bundleFile(source, clean), path.join(target, clean));
+    }
+    if (exists) counts.updated += 1;
+    else counts.added += 1;
+  }
+
+  if (mode === 'replace') {
+    for (const name of localNames) {
+      if (incomingSet.has(name)) continue;
+      const clean = safeRel(name);
+      if (!clean) continue;
+      fs.rmSync(path.join(target, clean), { recursive: true, force: true });
+      counts.removed += 1;
+    }
+  }
+  return counts;
+}
+
+function applyInstructions(dir, mode, counts) {
+  const from = bundleFile(dir, 'opencode/AGENTS.md');
+  if (!isFile(from)) return counts;
+  if (mode !== 'replace') return counts;
+  const existed = isFile(PATHS.instructions);
+  writeText(PATHS.instructions, fs.readFileSync(from));
+  if (existed) counts.updated += 1;
+  else counts.added += 1;
+  return counts;
+}
+
+export function importConfig(bundlePath, decisions = {}) {
+  const dir = expandHome(bundlePath);
+  const state = bundleState(dir);
+  if (!state) throw new Error(`No bundle manifest at ${bundlePath}`);
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupDir = path.join(ROOT, `pre-import-${stamp}`);
+  exportConfig(backupDir, {
+    include: { settings: true, mcp: true, opencode: true, skills: true, agents: true, commands: true, instructions: true },
+    includeSecrets: true,
+  });
+
+  const results = {};
+  const available = new Set(Object.keys(state.manifest.groups || {}));
+  for (const group of GROUPS) {
+    const mode = decisions[group.id] || 'skip';
+    const counts = { added: 0, updated: 0, removed: 0 };
+    if (mode === 'skip') {
+      results[group.id] = { mode, ...counts, skipped: true };
+      continue;
+    }
+    if (!available.has(group.id)) {
+      results[group.id] = { mode, ...counts, error: 'the bundle does not carry this group' };
+      continue;
+    }
+    if (group.id === 'settings') applySettingsGroup(dir, mode, counts);
+    else if (group.id === 'mcp' || group.id === 'opencode') applyJsonGroup(dir, mode, counts, group.id);
+    else if (group.kind === 'tree') applyTreeGroup(dir, mode, counts, group.id);
+    else if (group.id === 'instructions') applyInstructions(dir, mode, counts);
+    results[group.id] = { mode, ...counts };
+  }
+
+  return {
+    backup: `~/${path.relative(HOME, backupDir)}`,
+    results,
+  };
+}
+
+// ---------- http ----------
+
+function json(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 4_000_000) {
+        reject(new Error('body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (!text) return resolve({});
+      try {
+        resolve(JSON.parse(text));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function createServer(token = '') {
+  return http.createServer(async (req, res) => {
+    if (token && req.headers.authorization !== `Bearer ${token}`) return json(res, 401, { error: 'unauthorized' });
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    try {
+      if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true });
+      if (req.method === 'POST' && url.pathname === '/inventory') {
+        const body = await readBody(req);
+        return json(res, 200, inventory(body.bundle));
+      }
+      if (req.method === 'POST' && url.pathname === '/export') {
+        const body = await readBody(req);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const target = body.path ? expandHome(body.path) : path.join(ROOT, stamp);
+        const result = exportConfig(target, body);
+        return json(res, 200, {
+          dir: `~/${path.relative(HOME, result.dir)}`,
+          groups: Object.keys(result.manifest.groups),
+          stripped: result.manifest.stripped,
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/import') {
+        const body = await readBody(req);
+        return json(res, 200, importConfig(body.bundle, body.decisions || {}));
+      }
+      return json(res, 404, { error: 'not found' });
+    } catch (error) {
+      return json(res, 500, { error: String(error && error.message ? error.message : error) });
+    }
+  });
+}
+
+if (process.env.OPENCHAMBER_SERVICE_PORT) {
+  const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
+  const token = process.env.OPENCHAMBER_SERVICE_TOKEN || '';
+  createServer(token).listen(port, '127.0.0.1', () => {
+    process.stdout.write(`config-sync service on ${port}\n`);
+  });
+}

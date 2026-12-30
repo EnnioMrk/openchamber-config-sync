@@ -1,0 +1,43 @@
+{
+  "name": "@ennio/openchamber-config-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenChamber extension: move settings, skills, MCP servers, agents, commands and instructions to another instance, one group at a time.",
+  "license": "MIT",
+  "author": "Ennio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EnnioMrk/openchamber-config-sync.git"
+  },
+  "scripts": {
+    "build": "bunx openchamber-guest-bundle panel/src/main.js panel/main.js",
+    "test": "node --test test/",
+    "check": "bun run test && bun run build"
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "^2.12.1"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.7.0"
+    },
+    "contributes": {
+      "panel": {
+        "id": "config-sync",
+        "name": "Config Sync",
+        "icon": "icon.svg",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": [],
+          "sockets": []
+        }
+      }
+    }
+  }
+}
