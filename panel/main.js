@@ -2330,7 +2330,7 @@
   // panel/src/main.js
   var host = connectHost();
   var app = document.getElementById("app");
-  var PANEL_VERSION = "0.2.1";
+  var PANEL_VERSION = "0.2.2";
   var MODE_LABEL = {
     skip: "Do nothing",
     add: "Only add what is new",
@@ -2447,8 +2447,9 @@
       <h2>What to bring over</h2>
       ${bundle.groups ? inv.groups.map((g) => bundle.groups[g.id] ? groupCard(g) : "").join("") : ""}
       <div class="note">A backup of this instance goes to <span class="mono">${esc(inv.root)}/openchamber-config-pre-import-…</span> before anything changes.</div>
-      <div class="actions"><button class="${state.armed ? "primary" : ""}" data-action="apply" ${state.busy ? "disabled" : ""}>${state.armed ? "Confirm import" : "Apply import"}</button>
+      <div class="actions"><button class="${state.armed ? "primary" : ""}" data-action="apply" ${state.busy || !hasPicked() ? "disabled" : ""}>${state.armed ? "Confirm import" : "Apply import"}</button>
         ${state.armed ? `<button data-action="cancel" ${state.busy ? "disabled" : ""}>Cancel</button>` : ""}</div>
+      ${!hasPicked() ? '<p class="note" id="import-status">Pick a mode above for at least one group.</p>' : ""}
       ${state.error || state.message ? `<p class="${state.error ? "err " : ""}result" id="import-status">${esc(state.error || state.message)}</p>` : ""}
     </section>` : ""}
 
@@ -2456,6 +2457,9 @@
     ${!bundle && state.message ? `<p class="result">${esc(state.message)}</p>` : ""}
   `;
     bind();
+  }
+  function hasPicked() {
+    return Object.values(state.decisions).some((mode) => mode && mode !== "skip");
   }
   function bind() {
     app.querySelectorAll("[data-export]").forEach((box) => {

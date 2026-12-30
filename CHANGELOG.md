@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Apply import is disabled until a group has a mode, with a note beside it.
+
 ## 0.2.1
 
 - Panel shows its version.
