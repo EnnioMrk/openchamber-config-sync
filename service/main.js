@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 const HOME = process.env.HOME || os.homedir();
-export const ROOT = HOME;
+export const ROOT = path.join(HOME, 'config-export');
 export const BUNDLE_PREFIX = 'openchamber-config-';
 export const BACKUP_PREFIX = 'openchamber-config-pre-import-';
 const OC = path.join(HOME, '.config', 'openchamber');

@@ -2435,7 +2435,7 @@
                ${inv.bundles.map((b) => `<option value="${esc(b)}" ${bundle && bundle.path === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
              </select>` : '<div class="note">No bundle found yet. Export one, or copy a bundle folder into the export folder.</div>'}
       <div class="actions">
-        <input type="text" id="bundle-path" placeholder="/home/openchamber/openchamber-config-…" value="${esc(bundle ? bundle.path : "")}" />
+        <input type="text" id="bundle-path" placeholder="/home/openchamber/config-export/openchamber-config-…" value="${esc(bundle ? bundle.path : "")}" />
         <button data-action="read" ${state.busy ? "disabled" : ""}>Read</button>
       </div>
     </section>
